@@ -2,6 +2,7 @@ require 'httparty'
 require 'json'
 require 'time' # Added to fix the NoMethodError
 require 'yaml' # Added to handle YAML
+require 'set' # Для хранения уникальных идентификаторов
 
 EXCHANGE_RATES = {
   "RUB" => 0.011, # 1 RUB = 0.011 USD
@@ -9,12 +10,36 @@ EXCHANGE_RATES = {
   "EUR" => 1.1,
   "USD" => 1,
   "BYN" => 0.31,
+  "BYR" => 0.31,
   "KZT" => 0.0022,
   "UZS" => 0.000083,
   "KGS" => 0.011
 }
 
 BAD_TITLES = [
+  "технического контроля",
+  "фабрики",
+  "Государственный",
+  "врач",
+  "Оптометрист",
+  "Стилист",
+  "Офис-менеджер",
+  "Переводчик",
+  "Секретарь",
+  "бухгалтер",
+  "бутик",
+  "call центра",
+  "Архивариус",
+  "дизайнер",
+  "тестировщик",
+  "тестир",
+  "кадровый резерв",
+  "по снабжению",
+  "Marketing",
+  "производств",
+  "делопроизводитель",
+  "запорно-регулирующая",
+  "электронщик",
   "водитель",
   "грузчик",
   "официант",
@@ -22,22 +47,42 @@ BAD_TITLES = [
   "упаковщик",
   "бариста",
   "косметологии",
-  "Pre-Sales",
+  "pre-sales",
+  "presales",
   "хозяйством",
   "строитель",
+  "тендерный отдел",
+  "Рекрутер",
+  "по гарантии",
+  "по изготовлению",
+  "по эксплуатации",
+  "Дежурный",
+  "по СМК",
+  "Content Manager",
+  "Lead Generation",
+  "Менеджер чатов",
+  "Recruiter",
+  "алюминиевых",
+  "светопрозрачных",
+  "на звонки",
   "Junior",
+  "Младший",
   "Intern",
   "Стажер",
   "Финансовый",
-  "Бухгалтер",
   "Маркетинг",
-  "Sales",
+  "sales",
   "наука",
   "эксплуатаци",
   "ремонт",
   "монтаж",
-  "механик",
+  "механосборочных",
+  "запасным частям",
+  "лаборант",
   "уборщик",
+  "по выкупу",
+  "арбитраж",
+  "суд",
   "учитель",
   "консультант",
   "администратор",
@@ -45,10 +90,15 @@ BAD_TITLES = [
   "машиностроение",
   "отделочные",
   "запчасти",
+  "экономист",
   "автосервис",
+  "начинающий",
+  "Support Service",
+  "телемаркетолог",
   "отгрузка",
   "пропаб",
   "завод",
+  "SMM",
   "металл",
   "летной",
   "пилот",
@@ -57,30 +107,73 @@ BAD_TITLES = [
   "грущик",
   "продавец",
   "монтажник",
+  "по ремонту",
+  "школ",
+  "бармен",
+  "Сервис",
   "слесарь",
   "сварщик",
   "остекления",
   "насос",
   "энергетик",
+  "склад",
   "наладчик",
+  "документооборот",
+  "сопровождения",
+  "SEO-специалист",
   "юрист",
+  "founder",
+  "partner",
+  "партнер",
+  "co-founder",
+  "денег",
   "юридический",
+  "Фельдшер",
+  "Оператор",
+  "оптика",
   "охрана",
+  "на производств",
+  "лаборотор",
+  "установщик",
+  "пищевой продукции",
+  "по качеству",
+  "Сметчик",
+  "по приёмке",
+  "call-центра",
+  "по маркировке",
+  "по упаковке",
+  "по экспертизе",
+  "по экологии",
+  "услуг 1С",
+  "по охране труда",
+  "выездной мастер",
+  "приемщик",
+  "Риэлтор",
+  "Логист",
+  "отдела продаж",
+  "Техник-заправщик",
+  "кассир",
   "по закупкам",
+  "цех",
+  "материаловед",
+  "гальванического",
+  "Шоу-техник",
   "по продажам",
   "по маркетингу",
   "по рекламе",
   "товаровед",
+  "совещания",
   "технолог",
   "на склад",
   "по сварке",
-  "по ремонту",
+  "ремонт",
   "сервис",
   "секретарь",
   "ресторан",
   "АГРО",
-  "пищевое",
+  "пищево",
   "клининг",
+  "стратегическим продажам",
   "гидравлик",
   "претензионного",
   "химик",
@@ -91,36 +184,50 @@ BAD_TITLES = [
   "отопление",
   "промышленного оборудования",
   "грузоподъемному",
-  "металлообработка",
   "биофармацевт",
   "на производство"
 ].map(&:downcase).sort
 
-
 CLIENT_ID = 'GPUSRT7C6FL6CNJ4H2KTF5L5271QNBNP587I9JPNCPOIUR0MNVSP8585EKBK5SIE'
 CLIENT_SECRET = 'NESEK1822V1G5QO8OBGA6N6H0T383SNPPO5KLGEDS89KSG259GIF14LBOA6ERF5B'
-CODE = 'APPLT4M14H9U94ID79K2GS4JVMCPV8RPFQCRISTCUK3MJOLFKSFIRHL6G258JUVJ' # ouath
+CODE = 'JBJ62I8BGQ00I6D09ROVAULC2BF78BHGLUFL0DM45UV8D13613056BDK6AS0C32N' # ouath
 REDIRECT_URI = 'https://example.com/page'
 BASE_URL = 'https://api.hh.ru/token'
 
+def generate_auth_url
+  "https://hh.ru/oauth/authorize?response_type=code&client_id=#{CLIENT_ID}&redirect_uri=#{REDIRECT_URI}"
+end
+
 def get_access_token
+  # Проверяем наличие кода
+  if CODE.nil? || CODE.empty? || CODE == 'APPLT4M14H9U94ID79K2GS4JVMCPV8RPFQCRISTCUK3MJOLFKSFIRHL6G258JUVJ'
+    puts "Код авторизации невалидный. Пожалуйста, получите новый код по URL:"
+    puts generate_auth_url
+    return nil
+  end
+
   response = HTTParty.post(BASE_URL, {
     body: {
       grant_type: 'authorization_code',
       client_id: CLIENT_ID,
       client_secret: CLIENT_SECRET,
+      code: CODE,
       redirect_uri: REDIRECT_URI
     },
     headers: { 'Content-Type' => 'application/x-www-form-urlencoded' }
   })
 
   if response.success?
-    token = JSON.parse(response.body)["access_token"]
-    puts "Access Token: #{token}"
-    token
+    token_data = JSON.parse(response.body)
+    token_data['expires_at'] = Time.now.to_i + token_data['expires_in']
+    File.write('token.json', token_data.to_json)
+    puts "Access Token: #{token_data['access_token']}"
+    token_data['access_token']
   else
     puts "Error fetching access token: #{response.code} - #{response.message}"
     puts response.body
+    puts "Пожалуйста, получите новый код по URL:"
+    puts generate_auth_url
     nil
   end
 end
@@ -171,38 +278,61 @@ def refresh_resume(access_token, resume_id)
 end
 
 def search_vacancies(access_token, keyword)
+  return [] unless access_token
+
   page = 0
   per_page = 20
 
   loop do
-    response = HTTParty.get("https://api.hh.ru/vacancies", {
-      query: {
-        text: keyword,
-        page: page,
-        per_page: per_page,
-        order_by: "relevance",
-        only_with_vacancy_response: false,
-        only_with_hidden_vacancies: false
-      },
-      headers: { 'Authorization' => "Bearer #{access_token}" }
-    })
+    begin
+      response = HTTParty.get("https://api.hh.ru/vacancies", {
+        query: {
+          text: keyword,
+          page: page,
+          per_page: per_page,
+          order_by: "relevance",
+          only_with_vacancy_response: false,
+          only_with_hidden_vacancies: false
+        },
+        headers: {
+          'Authorization' => "Bearer #{access_token}",
+          'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+        }
+      })
 
-    raise "Error fetching vacancies: #{response.code} - #{response.message}" if !response.success?
+      if !response.success?
+        puts "Error fetching vacancies: #{response.code} - #{response.message}"
+        puts "Response body: #{response.body}"
+        return []
+      end
 
-    body = JSON.parse(response.body)
-    data = body["items"].map do |item|
-      {
-        id: item["id"],
-        name: item["name"],
-        company: item.dig("employer", "name"),
-        salary: item["salary"] ? "#{item["salary"]["from"]}-#{item["salary"]["to"]} #{item["salary"]["currency"]}" : "Не указана"
-      }
+      body = JSON.parse(response.body)
+      data = body["items"].map do |item|
+        status = if item["relations"]&.any?
+          :applied
+        else
+          :new
+        end
+
+        {
+          id: item["id"],
+          name: item["name"],
+          company: item.dig("employer", "name"),
+          salary: item["salary"] ? "#{item["salary"]["from"]}-#{item["salary"]["to"]} #{item["salary"]["currency"]}" : "Не указана",
+          status: status,
+          has_test: item["has_test"] || false
+        }
+      end
+
+      yield data if block_given?
+
+      break if page >= body["pages"].to_i - 1 # Выходим, если достигли последней страницы
+      page += 1
+    rescue => e
+      puts "Exception in search_vacancies: #{e.message}"
+      puts e.backtrace.join("\n")
+      return []
     end
-
-    yield data if block_given?
-
-    break if page >= body["pages"].to_i - 1 # Выходим, если достигли последней страницы
-    page += 1
   end
 end
 
@@ -241,53 +371,365 @@ def filter_vacancies(vacancies)
   end
 end
 
+class VacancyTracker
+  TRACKER_FILE = 'processed_vacancies.json'
+
+  def initialize
+    @processed = load_data
+  end
+
+  def load_data
+    if File.exist?(TRACKER_FILE)
+      JSON.parse(File.read(TRACKER_FILE)) rescue {"applied" => [], "hidden" => []}
+    else
+      {"applied" => [], "hidden" => []}
+    end
+  end
+
+  def save_data
+    File.write(TRACKER_FILE, @processed.to_json)
+  end
+
+  def applied?(vacancy_id)
+    @processed["applied"].include?(vacancy_id.to_s)
+  end
+
+  def hidden?(vacancy_id)
+    @processed["hidden"].include?(vacancy_id.to_s)
+  end
+
+  def processed?(vacancy_id)
+    applied?(vacancy_id) || hidden?(vacancy_id)
+  end
+
+  def mark_applied(vacancy_id)
+    @processed["applied"] << vacancy_id.to_s unless applied?(vacancy_id)
+    save_data
+  end
+
+  def mark_hidden(vacancy_id)
+    @processed["hidden"] << vacancy_id.to_s unless hidden?(vacancy_id)
+    save_data
+  end
+end
+
+# Создаем глобальный трекер
+VACANCY_TRACKER = VacancyTracker.new
 
 def hide_vacancy(vacancy_id, access_token)
-  response = HTTParty.put("https://api.hh.ru/vacancies/blacklisted/#{vacancy_id}", headers: { "Authorization" => "Bearer #{access_token}" })
+  # Проверяем, не скрывали ли мы уже эту вакансию
+  if VACANCY_TRACKER.hidden?(vacancy_id)
+    puts "Вакансия #{vacancy_id} уже была скрыта ранее. Пропускаем."
+    return true
+  end
 
-  if response.success?
-    puts "Вакансия #{vacancy_id} скрыта"
-    true
-  else
-    puts "Ошибка скрытия вакансии: #{response.code} - #{response.message}"
-    false
+  # Если на вакансию уже был отклик, не будем её скрывать
+  if VACANCY_TRACKER.applied?(vacancy_id)
+    puts "На вакансию #{vacancy_id} уже был отклик. Пропускаем скрытие."
+    return true
+  end
+
+  begin
+    response = HTTParty.put("https://api.hh.ru/vacancies/blacklisted/#{vacancy_id}",
+      headers: {
+        "Authorization" => "Bearer #{access_token}",
+        'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      }
+    )
+
+    if response.success?
+      puts "Вакансия #{vacancy_id} скрыта"
+      VACANCY_TRACKER.mark_hidden(vacancy_id)
+      return true
+    else
+      puts "Ошибка скрытия вакансии: #{response.code} - #{response.message}"
+      puts "Тело ответа: #{response.body}"
+
+      # Запись в лог-файл
+      File.open('vacancy_errors.log', 'a') do |file|
+        file.puts "#{Time.now} - Hide Vacancy: #{vacancy_id}, Code: #{response.code}"
+        file.puts "Response: #{response.body}"
+        file.puts "-" * 50
+      end
+
+      return false
+    end
+  rescue => e
+    puts "Исключение при скрытии вакансии: #{e.message}"
+    return false
   end
 end
 
 def accept_vacancy(vacancy_id, resume_id, access_token)
-  response = HTTParty.post("https://api.hh.ru/negotiations", {
-    headers: { 'Authorization' => "Bearer #{access_token}" },
-    body: {
-      vacancy_id: vacancy_id,
-      resume_id: resume_id,
-      # message: "от 400 000 RUB"
-    }
-  })
+  # Проверяем, не откликались ли мы уже на эту вакансию
+  if VACANCY_TRACKER.applied?(vacancy_id)
+    puts "На вакансию #{vacancy_id} уже был отклик. Пропускаем."
+    return true
+  end
 
-  if response.success?
-    puts "Вакансия #{vacancy_id} успешно откликнута"
-    true
-  else
-    puts "Ошибка при отклике на вакансию #{vacancy_id}: #{response.code} - #{response.message}"
-    false
+  # Если вакансия уже скрыта, не будем на неё откликаться
+  if VACANCY_TRACKER.hidden?(vacancy_id)
+    puts "Вакансия #{vacancy_id} была скрыта ранее. Пропускаем отклик."
+    return true
+  end
+
+  # Проверяем блокировку откликов (глобальную)
+  if File.exist?('negotiations_lock.json')
+    lock_data = JSON.parse(File.read('negotiations_lock.json'))
+    lock_until = Time.at(lock_data['lock_until'])
+
+    if Time.now < lock_until
+      hours_left = ((lock_until - Time.now) / 3600).round(1)
+      puts "Пропускаем отклик на вакансию #{vacancy_id}: достигнут дневной лимит откликов (осталось #{hours_left} ч.)"
+      return false
+    else
+      # Срок блокировки истек, удаляем файл
+      File.delete('negotiations_lock.json')
+    end
+  end
+
+  begin
+    # Сначала проверим детальную информацию о вакансии
+    vacancy_info_response = HTTParty.get("https://api.hh.ru/vacancies/#{vacancy_id}", {
+      headers: {
+        'Authorization' => "Bearer #{access_token}",
+        'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      }
+    })
+
+    if vacancy_info_response.success?
+      vacancy_info = JSON.parse(vacancy_info_response.body)
+      has_test = vacancy_info['has_test'] || false
+
+      if has_test
+        puts "Вакансия #{vacancy_id} требует прохождения теста. Пропускаем..."
+
+        # Запись в лог
+        File.open('vacancy_tests.log', 'a') do |file|
+          file.puts "#{Time.now} - Test required for vacancy: #{vacancy_id}, #{vacancy_info['name']}"
+          file.puts "URL: #{vacancy_info['alternate_url']}"
+          file.puts "-" * 50
+        end
+
+        return false
+      end
+    end
+
+    # Если тест не требуется или не удалось проверить
+    response = HTTParty.post("https://api.hh.ru/negotiations", {
+      headers: {
+        'Authorization' => "Bearer #{access_token}",
+        'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      },
+      body: {
+        vacancy_id: vacancy_id,
+        resume_id: resume_id,
+        # message: "от 400 000 RUB"
+      }
+    })
+
+    if response.success?
+      puts "Вакансия #{vacancy_id} успешно откликнута"
+      VACANCY_TRACKER.mark_applied(vacancy_id)
+      return true
+    else
+      # Проверяем тип ошибки
+      if response.body.include?('Daily negotiations limit')
+        puts "Получена ошибка о превышении дневного лимита откликов!"
+
+        # Создаем блокировку на 12 часов
+        lock_until = Time.now + 12 * 3600 # 12 часов
+        lock_data = {
+          'lock_until' => lock_until.to_i,
+          'reason' => 'Daily negotiations limit exceeded',
+          'created_at' => Time.now.to_i
+        }
+        File.write('negotiations_lock.json', lock_data.to_json)
+
+        puts "Установлена блокировка откликов до #{lock_until.strftime('%d.%m.%Y %H:%M')}"
+        puts "Дальнейшие отклики на вакансии не будут выполняться в течение 12 часов."
+
+        return false
+      end
+
+      # Проверяем статус ошибки
+      case response.code
+      when 403, 400
+        error_body = JSON.parse(response.body) rescue {}
+        error_type = error_body['errors']&.first&.dig('value') || error_body['type'] || 'unknown'
+
+        case error_type
+        when 'already_applied'
+          puts "Уже был отклик на вакансию #{vacancy_id}"
+          VACANCY_TRACKER.mark_applied(vacancy_id)
+          return true
+        when 'resume_not_found'
+          puts "Резюме #{resume_id} не найдено"
+        when 'limit_exceeded'
+          puts "Превышен лимит откликов"
+
+          # Создаем блокировку на 12 часов
+          lock_until = Time.now + 12 * 3600 # 12 часов
+          lock_data = {
+            'lock_until' => lock_until.to_i,
+            'reason' => 'Daily negotiations limit exceeded',
+            'created_at' => Time.now.to_i
+          }
+          File.write('negotiations_lock.json', lock_data.to_json)
+
+          puts "Установлена блокировка откликов до #{lock_until.strftime('%d.%m.%Y %H:%M')}"
+
+        when 'test_required'
+          puts "Требуется пройти тест для вакансии #{vacancy_id}"
+
+          # Запись в лог тестовых вакансий для ручной обработки
+          File.open('vacancy_tests.log', 'a') do |file|
+            file.puts "#{Time.now} - Test required for vacancy: #{vacancy_id}"
+            file.puts "Response: #{error_body}"
+            file.puts "-" * 50
+          end
+        else
+          puts "Доступ запрещен (403): #{error_body}"
+        end
+      else
+        puts "Ошибка при отклике на вакансию #{vacancy_id}: #{response.code} - #{response.message}"
+        puts "Тело ответа: #{response.body}"
+      end
+
+      # Запись в лог-файл для дальнейшего анализа
+      File.open('vacancy_errors.log', 'a') do |file|
+        file.puts "#{Time.now} - Vacancy: #{vacancy_id}, Resume: #{resume_id}, Code: #{response.code}"
+        file.puts "Response: #{response.body}"
+        file.puts "-" * 50
+      end
+
+      return false
+    end
+  rescue => e
+    puts "Исключение при отклике: #{e.message}"
+    puts e.backtrace.join("\n")
+    return false
   end
 end
 
 def research_vacancies(token, keywords, resume_id, sleep_time = 10)
+  return unless token
+
+  # Проверяем блокировку откликов
+  if File.exist?('negotiations_lock.json')
+    lock_data = JSON.parse(File.read('negotiations_lock.json'))
+    lock_until = Time.at(lock_data['lock_until'])
+
+    if Time.now < lock_until
+      # Блокировка активна, выводим время до разблокировки
+      hours_left = ((lock_until - Time.now) / 3600).round(1)
+      puts "Достигнут дневной лимит откликов. Откликаться на вакансии можно будет через #{hours_left} часов."
+      puts "Продолжаем только скрытие плохих вакансий без откликов."
+
+      # Устанавливаем флаг блокировки откликов
+      apply_blocked = true
+    else
+      # Срок блокировки истек, удаляем файл
+      File.delete('negotiations_lock.json')
+      apply_blocked = false
+    end
+  else
+    apply_blocked = false
+  end
+
   keywords.each do |keyword|
+    puts "Поиск вакансий по ключевому слову: #{keyword}"
     search_vacancies(token, keyword) do |vacancies|
-      filtered_vacancies = filter_vacancies(vacancies)
-      bad_vacancies = vacancies - filtered_vacancies
+      if vacancies.empty?
+        puts "Не найдено вакансий для '#{keyword}'"
+        next
+      end
+
+      # Обрабатываем вакансии в соответствии с их статусом из API
+      new_vacancies = vacancies.select { |v| v[:status] == :new }
+      applied_vacancies = vacancies.select { |v| v[:status] == :applied }
+      hidden_vacancies = vacancies.select { |v| v[:status] == :hidden }
+
+      # Логируем найденные вакансии
+      puts "Найдено #{vacancies.size} вакансий:"
+      puts "  - Новых: #{new_vacancies.size}"
+      puts "  - Уже откликнулись: #{applied_vacancies.size}"
+      puts "  - Скрытых: #{hidden_vacancies.size}"
+
+      # Сохраняем информацию о вакансиях, на которые уже откликнулись
+      applied_vacancies.each do |vacancy|
+        VACANCY_TRACKER.mark_applied(vacancy[:id])
+        puts "Обновлен статус вакансии #{vacancy[:id]}: уже откликнулись"
+      end
+
+      # Сохраняем информацию о скрытых вакансиях
+      hidden_vacancies.each do |vacancy|
+        VACANCY_TRACKER.mark_hidden(vacancy[:id])
+        puts "Обновлен статус вакансии #{vacancy[:id]}: скрыта"
+      end
+
+      # Фильтруем только новые вакансии
+      filtered_vacancies = filter_vacancies(new_vacancies)
+      bad_vacancies = new_vacancies - filtered_vacancies
+
+      puts "Из новых вакансий - плохих: #{bad_vacancies.size}, хороших: #{filtered_vacancies.size}"
 
       bad_vacancies.each do |vacancy|
-        puts "#{keyword}: #{vacancy[:name]} #{vacancy[:salary]}"
+        puts "Скрываю: #{keyword}: #{vacancy[:name]} #{vacancy[:salary]}"
         hide_vacancy(vacancy[:id], token)
         sleep sleep_time
       end
 
       filtered_vacancies.each do |vacancy|
-        puts "#{vacancy[:name]} #{vacancy[:salary]}"
-        accept_vacancy(vacancy[:id], resume_id, token)
+        # Пропускаем вакансии с тестами
+        if vacancy[:has_test]
+          puts "Пропускаю вакансию с тестом: #{vacancy[:name]}"
+          File.open('vacancy_tests.log', 'a') do |file|
+            file.puts "#{Time.now} - Test required for vacancy: #{vacancy[:id]}, #{vacancy[:name]}"
+            file.puts "-" * 50
+          end
+          next
+        end
+
+        # Если действует блокировка откликов, пропускаем
+        if apply_blocked
+          puts "Откликнуться на вакансию #{vacancy[:name]} невозможно: достигнут дневной лимит откликов."
+          next
+        end
+
+        # Проверяем блокировку откликов еще раз (на случай, если она была установлена в процессе)
+        if File.exist?('negotiations_lock.json')
+          lock_data = JSON.parse(File.read('negotiations_lock.json'))
+          lock_until = Time.at(lock_data['lock_until'])
+
+          if Time.now < lock_until
+            apply_blocked = true
+            hours_left = ((lock_until - Time.now) / 3600).round(1)
+            puts "Достигнут дневной лимит откликов. Откликаться на вакансии можно будет через #{hours_left} часов."
+            puts "Прекращаем отклики, но продолжаем скрытие плохих вакансий."
+            break # Выходим из цикла обработки вакансий
+          else
+            File.delete('negotiations_lock.json')
+          end
+        end
+
+        puts "Откликаюсь: #{vacancy[:name]} #{vacancy[:salary]}"
+        result = accept_vacancy(vacancy[:id], resume_id, token)
+
+        # Проверяем, не получили ли мы ошибку о превышении лимита
+        unless result
+          # Проверяем появление файла блокировки
+          if File.exist?('negotiations_lock.json')
+            apply_blocked = true
+            lock_data = JSON.parse(File.read('negotiations_lock.json'))
+            lock_until = Time.at(lock_data['lock_until'])
+            hours_left = ((lock_until - Time.now) / 3600).round(1)
+            puts "Превышен дневной лимит откликов. Возобновление через #{hours_left} часов."
+            puts "Прекращаем отклики, но продолжаем скрытие плохих вакансий."
+            break # Выходим из цикла обработки хороших вакансий
+          end
+        end
+
         sleep sleep_time * 2
       end
     end
@@ -318,33 +760,49 @@ end
 
 # Проверить сохраненный токен
 def get_token
-  if File.exist?('token.json')
-    token_data = JSON.parse(File.read('token.json'))
+  begin
+    if File.exist?('token.json')
+      token_data = JSON.parse(File.read('token.json'))
 
-    # Проверка истечения токена
-    if Time.now.to_i > token_data['expires_at']
-      new_token = refresh_access_token(token_data['refresh_token'])
-      if new_token
-        new_token['expires_at'] = Time.now.to_i + new_token['expires_in']
-        File.write('token.json', new_token.to_json)
-        return new_token['access_token']
+      # Проверка истечения токена
+      if token_data['expires_at'] && Time.now.to_i > token_data['expires_at']
+        puts "Токен истек, пробуем обновить"
+        if token_data['refresh_token']
+          new_token = refresh_access_token(token_data['refresh_token'])
+          if new_token
+            new_token['expires_at'] = Time.now.to_i + new_token['expires_in']
+            File.write('token.json', new_token.to_json)
+            return new_token['access_token']
+          end
+        else
+          puts "Отсутствует refresh_token"
+        end
+      else
+        puts "Используем существующий токен"
+        return token_data['access_token']
       end
-    else
-      return token_data['access_token']
     end
-  end
 
-  # Получить новый токен, если обновление не удалось
-  token = get_access_token
-  if token
-    File.write('token.json', {"access_token": token, "expires_at": Time.now.to_i + 86400}.to_json)
+    # Получить новый токен, если обновление не удалось
+    token = get_access_token
+    return token
+  rescue => e
+    puts "Error in get_token: #{e.message}"
+    puts e.backtrace.join("\n")
+    nil
   end
-  token
 end
 
 # Заменить вызов get_access_token на get_token
 token = get_token
-puts token
+
+unless token
+  puts "Не удалось получить токен. Пожалуйста, получите новый код авторизации по URL:"
+  puts generate_auth_url
+  exit 1
+end
+
+puts "Токен получен: #{token[0..10]}..."
 # resumes = get_my_resumes(token)
 
 # resumes.each do |resume|
@@ -360,12 +818,18 @@ puts token
 #   end
 # end
 
-resume_id = "41a77e40ff0b8137ed0039ed1f705156365076"
 research_vacancies(token,
-  ["CTO", "Ruby", "Elixir", "Product Owner", "Engineer Manager", "IT Manager", "NodeJS", "Rust"], \
-  resume_id,
-  2)
+  ["CTO", "Ruby", "Elixir", "Product Owner"], \
+  "41a77e40ff0b8137ed0039ed1f705156365076",
+  3)
 
-# resume_id = "bd94220bff0b5048480039ed1f6f7677613630"
-# research_vacancies(token, ["CEO", "COO"], resume_id)
+research_vacancies(token,
+  ["CEO", "COO"],
+  "37b000adff0e71455b0039ed1f554b7a353539",
+  3)
+
+research_vacancies(token,
+  ["Engineer Manager", "IT Manager", "NodeJS", "Rust"], \
+  "41a77e40ff0b8137ed0039ed1f705156365076",
+  3)
 
