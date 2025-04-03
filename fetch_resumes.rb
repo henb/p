@@ -1,8 +1,8 @@
 require 'httparty'
 require 'json'
-require 'time' # Added to fix the NoMethodError
-require 'yaml' # Added to handle YAML
-require 'set' # Для хранения уникальных идентификаторов
+require 'time'
+require 'yaml'
+require 'set'
 
 EXCHANGE_RATES = {
   "RUB" => 0.011, # 1 RUB = 0.011 USD
@@ -17,6 +17,8 @@ EXCHANGE_RATES = {
 }
 
 BAD_TITLES = [
+  "middle",
+  "продаж",
   "технического контроля",
   "фабрики",
   "Государственный",
@@ -351,7 +353,7 @@ def filter_vacancies(vacancies)
 
     min_salary = match[1].to_i
     max_salary = match[2] ? match[2].to_i : nil
-    currency = match[3].sub("RUR", "RUB")
+    currency = match[3]
 
     min_usd = convert_to_usd(min_salary, currency)
     max_usd = convert_to_usd(max_salary, currency)
@@ -732,6 +734,8 @@ def research_vacancies(token, keywords, resume_id, sleep_time = 10)
 
         sleep sleep_time * 2
       end
+
+      sleep sleep_time * 2
     end
   end
 end
@@ -832,4 +836,3 @@ research_vacancies(token,
   ["Engineer Manager", "IT Manager", "NodeJS", "Rust"], \
   "41a77e40ff0b8137ed0039ed1f705156365076",
   3)
-
