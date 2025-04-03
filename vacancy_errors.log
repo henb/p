@@ -1060,3 +1060,9 @@ Response: {"description":"Letter required","bad_argument":"message","bad_argumen
 2025-04-03 09:47:41 +0200 - Vacancy: 118979344, Resume: 41a77e40ff0b8137ed0039ed1f705156365076, Code: 400
 Response: {"description":"Letter required","bad_argument":"message","bad_arguments":[{"name":"message","description":"Letter required"}],"errors":[{"value":"message","type":"bad_argument"}],"request_id":"1743666461012f6dfab1f905bee5d17d"}
 --------------------------------------------------
+2025-04-03 10:36:20 +0200 - Vacancy: 119040344, Resume: 41a77e40ff0b8137ed0039ed1f705156365076, Code: 400
+Response: {"description":"Letter required","bad_argument":"message","bad_arguments":[{"name":"message","description":"Letter required"}],"errors":[{"value":"message","type":"bad_argument"}],"request_id":"1743669380447161f713046248f3bfe2"}
+--------------------------------------------------
+2025-04-03 10:38:07 +0200 - Vacancy: 119040344, Resume: 41a77e40ff0b8137ed0039ed1f705156365076, Code: 400
+Response: {"description":"Letter required","bad_argument":"message","bad_arguments":[{"name":"message","description":"Letter required"}],"errors":[{"value":"message","type":"bad_argument"}],"request_id":"1743669487657dd8fb7e92e2eed62545"}
+--------------------------------------------------
