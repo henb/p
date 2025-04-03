@@ -272,13 +272,13 @@ module HHAPI
     def research_vacancies(token, keywords, resume_id, sleep_time = 10)
       return unless token
 
-      # Сначала обрабатываем очередь откликов
-      if process_vacancy_queue(token)
-        puts "Все отклики из очереди обработаны"
-      else
-        puts "Достигнут лимит откликов, останавливаем обработку очереди и поиск новых вакансий"
-        return
-      end
+      # # Сначала обрабатываем очередь откликов
+      # if process_vacancy_queue(token)
+      #   puts "Все отклики из очереди обработаны"
+      # else
+      #   puts "Достигнут лимит откликов, останавливаем обработку очереди и поиск новых вакансий"
+      #   return
+      # end
 
       if File.exist?('negotiations_lock.json')
         lock_data = JSON.parse(File.read('negotiations_lock.json'))
@@ -363,7 +363,6 @@ module HHAPI
                 @worker.add_to_queue(vacancy[:id], resume_id)
                 break
               else
-                # Create lock file until tomorrow
                 lock_until = (Time.now + 12 * 3600).to_i
                 File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
               end
@@ -463,9 +462,9 @@ module HHAPI
               text: keyword,
               page: page,
               per_page: per_page,
-              order_by: "publication_time",
+              order_by: "publication_time", #relevance
               only_with_vacancy_response: false,
-              only_with_hidden_vacancies: false
+              only_with_hidden_vacancies: false,
             },
             headers: {
               'Authorization' => "Bearer #{access_token}",
@@ -521,9 +520,8 @@ module HHAPI
 
     def filter_vacancies(vacancies)
       vacancies.select do |vacancy|
-        norm_salary = if vacancy[:salary]
-          match = vacancy[:salary].match(/(\d+)(?:-(\d+))?.* (\w+)/)
-          if match
+        norm_salary = !vacancy[:salary] || begin
+          if match = vacancy[:salary].match(/(\d+)(?:-(\d+))?.* (\w+)/)
             min_salary = match[1].to_i
             max_salary = match[2] ? match[2].to_i : nil
             currency = match[3]
@@ -531,18 +529,10 @@ module HHAPI
             min_usd = convert_to_usd(min_salary, currency)
             max_usd = convert_to_usd(max_salary, currency)
 
-            if max_usd
-              (max_usd >= 4500)
-            elsif min_usd
-              (min_usd >= 3000)
-            else
-              true
-            end
+            max_usd ? (max_usd >= 4500) : (min_usd ? (min_usd >= 3000) : true)
           else
             true
           end
-        else
-          true
         end
 
         norm_name = !HHConfig::BAD_TITLES.any? { |title| vacancy[:name].downcase.include?(title) }
@@ -629,27 +619,6 @@ module HHAPI
 
       puts "Обработка очереди завершена. Успешных откликов: #{success_count} из #{queue.size}."
       @worker.queue_empty?
-    end
-
-    def create_lock_file(hours = 12)
-      lock_until = (Time.now + hours * 3600).to_i
-      File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
-      lock_until
-    end
-
-    def check_lock_file
-      return false unless File.exist?('negotiations_lock.json')
-
-      lock_data = JSON.parse(File.read('negotiations_lock.json'))
-      lock_until = Time.at(lock_data['lock_until'])
-
-      if Time.now < lock_until
-        hours_left = ((lock_until - Time.now) / 3600).round(1)
-        return { locked: true, hours_left: hours_left, lock_until: lock_until }
-      else
-        File.delete('negotiations_lock.json')
-        return { locked: false }
-      end
     end
   end
 end

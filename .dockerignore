@@ -1,0 +1,5 @@
+.git
+.gitignore
+token.json
+negotiations_lock.json
+*.log
