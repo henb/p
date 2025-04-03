@@ -4,12 +4,12 @@ require 'time'
 require 'yaml'
 require_relative '../config/constants'
 require_relative '../messages/response_messages'
-require_relative '../trackers/vacancy_tracker'
+require_relative '../trackers/vacancy_worker'
 
 module HHAPI
   class Client
     def initialize(code: HHConfig::CODE)
-      @tracker = Trackers::VacancyTracker.new
+      @worker = Trackers::VacancyWorker.new
       @code = code
     end
 
@@ -91,16 +91,6 @@ module HHAPI
     end
 
     def accept_vacancy(vacancy_id, resume_id, access_token)
-      if @tracker.applied?(vacancy_id)
-        puts "На вакансию #{vacancy_id} уже был отклик. Пропускаем."
-        return true
-      end
-
-      if @tracker.hidden?(vacancy_id)
-        puts "Вакансия #{vacancy_id} была скрыта ранее. Пропускаем отклик."
-        return true
-      end
-
       if File.exist?('negotiations_lock.json')
         lock_data = JSON.parse(File.read('negotiations_lock.json'))
         lock_until = Time.at(lock_data['lock_until'])
@@ -128,7 +118,6 @@ module HHAPI
 
         if response.success?
           puts "Вакансия #{vacancy_id} успешно откликнута"
-          @tracker.mark_applied(vacancy_id)
           return true
         else
           case response.code
@@ -153,12 +142,10 @@ module HHAPI
 
               if response.success?
                 puts "Вакансия #{vacancy_id} успешно откликнута с сообщением"
-                @tracker.mark_applied(vacancy_id)
                 return true
               end
             when 'already_applied'
               puts "Уже был отклик на вакансию #{vacancy_id}"
-              @tracker.mark_applied(vacancy_id)
               return true
             end
           end
@@ -285,6 +272,14 @@ module HHAPI
     def research_vacancies(token, keywords, resume_id, sleep_time = 10)
       return unless token
 
+      # Сначала обрабатываем очередь откликов
+      if process_vacancy_queue(token)
+        puts "Все отклики из очереди обработаны"
+      else
+        puts "Достигнут лимит откликов, останавливаем обработку очереди и поиск новых вакансий"
+        return
+      end
+
       if File.exist?('negotiations_lock.json')
         lock_data = JSON.parse(File.read('negotiations_lock.json'))
         lock_until = Time.at(lock_data['lock_until'])
@@ -312,46 +307,22 @@ module HHAPI
 
           new_vacancies = vacancies.select { |v| v[:status] == :new }
           applied_vacancies = vacancies.select { |v| v[:status] == :applied }
-          hidden_vacancies = vacancies.select { |v| v[:status] == :hidden }
 
           puts "Найдено #{vacancies.size} вакансий:"
           puts "  - Новых: #{new_vacancies.size}"
           puts "  - Уже откликнулись: #{applied_vacancies.size}"
-          puts "  - Скрытых: #{hidden_vacancies.size}"
-
-          applied_vacancies.each do |vacancy|
-            @tracker.mark_applied(vacancy[:id])
-            puts "Обновлен статус вакансии #{vacancy[:id]}: уже откликнулись"
-          end
-
-          hidden_vacancies.each do |vacancy|
-            @tracker.mark_hidden(vacancy[:id])
-            puts "Обновлен статус вакансии #{vacancy[:id]}: скрыта"
-          end
 
           filtered_vacancies = filter_vacancies(new_vacancies)
           bad_vacancies = new_vacancies - filtered_vacancies
 
           puts "Из новых вакансий - плохих: #{bad_vacancies.size}, хороших: #{filtered_vacancies.size}"
 
-          bad_vacancies.each do |vacancy|
-            puts "Скрываю: #{keyword}: #{vacancy[:name]} #{vacancy[:salary]}"
-            hide_vacancy(vacancy[:id], token)
-            sleep sleep_time
-          end
-
           filtered_vacancies.each do |vacancy|
-            if vacancy[:has_test]
-              puts "Пропускаю вакансию с тестом: #{vacancy[:name]}"
-              File.open('vacancy_tests.log', 'a') do |file|
-                file.puts "#{Time.now} - Test required for vacancy: #{vacancy[:id]}, #{vacancy[:name]}"
-                file.puts "-" * 50
-              end
-              next
-            end
+            next puts "Пропускаю вакансию с тестом: #{vacancy[:name]}" if vacancy[:has_test]
 
             if apply_blocked
-              puts "Откликнуться на вакансию #{vacancy[:name]} невозможно: достигнут дневной лимит откликов."
+              puts "Добавляю вакансию #{vacancy[:name]} в очередь отложенных откликов."
+              @worker.add_to_queue(vacancy[:id], resume_id)
               next
             end
 
@@ -363,10 +334,16 @@ module HHAPI
                 apply_blocked = true
                 hours_left = ((lock_until - Time.now) / 3600).round(1)
                 puts "Достигнут дневной лимит откликов. Откликаться на вакансии можно будет через #{hours_left} часов."
-                puts "Прекращаем отклики, но продолжаем скрытие плохих вакансий."
-                break
+                puts "Добавляем оставшиеся вакансии в очередь для следующего запуска."
+
+                # Добавляем текущую вакансию в очередь
+                @worker.add_to_queue(vacancy[:id], resume_id)
+                next
               else
                 File.delete('negotiations_lock.json')
+                # Create lock file until tomorrow
+                lock_until = (Time.now + 12 * 3600).to_i
+                File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
               end
             end
 
@@ -380,12 +357,25 @@ module HHAPI
                 lock_until = Time.at(lock_data['lock_until'])
                 hours_left = ((lock_until - Time.now) / 3600).round(1)
                 puts "Превышен дневной лимит откликов. Возобновление через #{hours_left} часов."
-                puts "Прекращаем отклики, но продолжаем скрытие плохих вакансий."
+                puts "Добавляем оставшиеся вакансии в очередь для следующего запуска."
+
+                # Добавляем текущую вакансию в очередь
+                @worker.add_to_queue(vacancy[:id], resume_id)
                 break
+              else
+                # Create lock file until tomorrow
+                lock_until = (Time.now + 12 * 3600).to_i
+                File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
               end
             end
 
             sleep sleep_time * 2
+          end
+
+          bad_vacancies.each do |vacancy|
+            puts "Скрываю: #{keyword}: #{vacancy[:name]} #{vacancy[:salary]}"
+            hide_vacancy(vacancy[:id], token)
+            sleep sleep_time
           end
 
           sleep sleep_time * 2
@@ -473,7 +463,7 @@ module HHAPI
               text: keyword,
               page: page,
               per_page: per_page,
-              order_by: "relevance",
+              order_by: "publication_time",
               only_with_vacancy_response: false,
               only_with_hidden_vacancies: false
             },
@@ -490,7 +480,7 @@ module HHAPI
           end
 
           body = JSON.parse(response.body)
-          data = body["items"].map do |item|
+          vacancies = body["items"].map do |item|
             status = if item["relations"]&.any?
               :applied
             else
@@ -507,14 +497,19 @@ module HHAPI
             }
           end
 
-          yield data if block_given?
+          if vacancies.find {|vacancy| vacancy[:status] == :new }.nil?
+            puts "Не найдено вакансий для '#{keyword}'"
+            return
+          end
+
+          yield vacancies if block_given?
 
           break if page >= body["pages"].to_i - 1
           page += 1
         rescue => e
           puts "Exception in search_vacancies: #{e.message}"
           puts e.backtrace.join("\n")
-          return []
+          return
         end
       end
     end
@@ -526,22 +521,26 @@ module HHAPI
 
     def filter_vacancies(vacancies)
       vacancies.select do |vacancy|
-        next true unless vacancy[:salary]
+        norm_salary = if vacancy[:salary]
+          match = vacancy[:salary].match(/(\d+)(?:-(\d+))?.* (\w+)/)
+          if match
+            min_salary = match[1].to_i
+            max_salary = match[2] ? match[2].to_i : nil
+            currency = match[3]
 
-        match = vacancy[:salary].match(/(\d+)(?:-(\d+))?.* (\w+)/)
-        next true unless match
+            min_usd = convert_to_usd(min_salary, currency)
+            max_usd = convert_to_usd(max_salary, currency)
 
-        min_salary = match[1].to_i
-        max_salary = match[2] ? match[2].to_i : nil
-        currency = match[3]
-
-        min_usd = convert_to_usd(min_salary, currency)
-        max_usd = convert_to_usd(max_salary, currency)
-
-        norm_salary = if max_usd
-          (max_usd >= 4500)
-        elsif min_usd
-          (min_usd >= 3000)
+            if max_usd
+              (max_usd >= 4500)
+            elsif min_usd
+              (min_usd >= 3000)
+            else
+              true
+            end
+          else
+            true
+          end
         else
           true
         end
@@ -553,43 +552,103 @@ module HHAPI
     end
 
     def hide_vacancy(vacancy_id, access_token)
-      if @tracker.hidden?(vacancy_id)
-        puts "Вакансия #{vacancy_id} уже была скрыта ранее. Пропускаем."
+      response = HTTParty.put("https://api.hh.ru/vacancies/blacklisted/#{vacancy_id}",
+        headers: {
+          "Authorization" => "Bearer #{access_token}",
+          'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+        }
+      )
+
+      if response.success?
+        puts "Вакансия #{vacancy_id} скрыта"
         return true
-      end
+      else
+        puts "Ошибка скрытия вакансии: #{response.code} - #{response.message}"
+        puts "Тело ответа: #{response.body}"
 
-      if @tracker.applied?(vacancy_id)
-        puts "На вакансию #{vacancy_id} уже был отклик. Пропускаем скрытие."
-        return true
-      end
-
-      begin
-        response = HTTParty.put("https://api.hh.ru/vacancies/blacklisted/#{vacancy_id}",
-          headers: {
-            "Authorization" => "Bearer #{access_token}",
-            'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-          }
-        )
-
-        if response.success?
-          puts "Вакансия #{vacancy_id} скрыта"
-          @tracker.mark_hidden(vacancy_id)
-          return true
-        else
-          puts "Ошибка скрытия вакансии: #{response.code} - #{response.message}"
-          puts "Тело ответа: #{response.body}"
-
-          File.open('vacancy_errors.log', 'a') do |file|
-            file.puts "#{Time.now} - Hide Vacancy: #{vacancy_id}, Code: #{response.code}"
-            file.puts "Response: #{response.body}"
-            file.puts "-" * 50
-          end
-
-          return false
+        File.open('vacancy_errors.log', 'a') do |file|
+          file.puts "#{Time.now} - Hide Vacancy: #{vacancy_id}, Code: #{response.code}"
+          file.puts "Response: #{response.body}"
+          file.puts "-" * 50
         end
-      rescue => e
-        puts "Исключение при скрытии вакансии: #{e.message}"
+
         return false
+      end
+    rescue => e
+      puts "Исключение при скрытии вакансии: #{e.message}"
+      return false
+    end
+
+    # Новый метод для обработки очереди вакансий
+    def process_vacancy_queue(token)
+      queue = @worker.get_queue
+      return true if queue.empty?
+
+      puts "Обработка очереди отложенных откликов (#{queue.size} вакансий)..."
+
+      if File.exist?('negotiations_lock.json')
+        lock_data = JSON.parse(File.read('negotiations_lock.json'))
+        lock_until = Time.at(lock_data['lock_until'])
+
+        if Time.now < lock_until
+          hours_left = ((lock_until - Time.now) / 3600).round(1)
+          puts "Достигнут дневной лимит откликов. Отклики по очереди будут доступны через #{hours_left} часов."
+          return false
+        else
+          File.delete('negotiations_lock.json')
+        end
+      end
+
+      success_count = 0
+
+      queue.each do |item|
+        vacancy_id = item['vacancy_id']
+        resume_id = item['resume_id']
+
+        puts "Отклик на вакансию из очереди: #{vacancy_id}"
+        result = accept_vacancy(vacancy_id, resume_id, token)
+
+        if result
+          @worker.remove_from_queue(vacancy_id)
+          success_count += 1
+        else
+          if File.exist?('negotiations_lock.json')
+            lock_data = JSON.parse(File.read('negotiations_lock.json'))
+            lock_until = Time.at(lock_data['lock_until'])
+            hours_left = ((lock_until - Time.now) / 3600).round(1)
+            puts "Превышен дневной лимит откликов. Возобновление через #{hours_left} часов."
+            return false
+          else
+            lock_until = (Time.now + 12 * 3600).to_i
+            File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
+          end
+        end
+
+        sleep 5 # Пауза между откликами
+      end
+
+      puts "Обработка очереди завершена. Успешных откликов: #{success_count} из #{queue.size}."
+      @worker.queue_empty?
+    end
+
+    def create_lock_file(hours = 12)
+      lock_until = (Time.now + hours * 3600).to_i
+      File.write('negotiations_lock.json', JSON.generate({ lock_until: lock_until }))
+      lock_until
+    end
+
+    def check_lock_file
+      return false unless File.exist?('negotiations_lock.json')
+
+      lock_data = JSON.parse(File.read('negotiations_lock.json'))
+      lock_until = Time.at(lock_data['lock_until'])
+
+      if Time.now < lock_until
+        hours_left = ((lock_until - Time.now) / 3600).round(1)
+        return { locked: true, hours_left: hours_left, lock_until: lock_until }
+      else
+        File.delete('negotiations_lock.json')
+        return { locked: false }
       end
     end
   end
