@@ -462,20 +462,36 @@ def hide_vacancy(vacancy_id, access_token)
   end
 end
 
+class ResponseMessages
+  MESSAGES = [
+    "Здравствуйте! Ваша компания интересна. Хотел бы присоединиться к команде. Ожидания по зарплате от 450 000 RUB.",
+    "Добрый день! Интересуюсь вакансией в вашей компании. Рассматриваю зарплату от 450 000 RUB.",
+    "Здравствуйте! Ваша компания - лидер в своей области. Готов обсудить сотрудничество. Ожидания по зарплате от 450 000 RUB.",
+    "Добрый день! Хотел бы присоединиться к вашей команде профессионалов. Рассматриваю зарплату от 450 000 RUB.",
+    "Здравствуйте! Интересуюсь вакансией. Ожидания по зарплате от 450 000 RUB.",
+    "Добрый день! Готов обсудить взаимодействие с вашей компанией. Рассматриваю зарплату от 450 000 RUB.",
+    "Здравствуйте! Ваша компания - отличное место для развития. Заинтересован в вакансии. Ожидания по зарплате от 450 000 RUB.",
+    "Добрый день! Хотел бы присоединиться к вашей команде. Рассматриваю зарплату от 450 000 RUB.",
+    "Здравствуйте! Ваша компания хорошо. Интересуюсь вакансией. Ожидания по зарплате от 450 000 RUB.",
+    "Добрый день! Готов обсудить сотрудничество с вашей компанией. Рассматриваю зарплату от 450 000 RUB."
+  ]
+
+  def self.random
+    MESSAGES.sample
+  end
+end
+
 def accept_vacancy(vacancy_id, resume_id, access_token)
-  # Проверяем, не откликались ли мы уже на эту вакансию
   if VACANCY_TRACKER.applied?(vacancy_id)
     puts "На вакансию #{vacancy_id} уже был отклик. Пропускаем."
     return true
   end
 
-  # Если вакансия уже скрыта, не будем на неё откликаться
   if VACANCY_TRACKER.hidden?(vacancy_id)
     puts "Вакансия #{vacancy_id} была скрыта ранее. Пропускаем отклик."
     return true
   end
 
-  # Проверяем блокировку откликов (глобальную)
   if File.exist?('negotiations_lock.json')
     lock_data = JSON.parse(File.read('negotiations_lock.json'))
     lock_until = Time.at(lock_data['lock_until'])
@@ -525,8 +541,7 @@ def accept_vacancy(vacancy_id, resume_id, access_token)
       },
       body: {
         vacancy_id: vacancy_id,
-        resume_id: resume_id,
-        # message: "от 400 000 RUB"
+        resume_id: resume_id
       }
     })
 
@@ -561,6 +576,26 @@ def accept_vacancy(vacancy_id, resume_id, access_token)
         error_type = error_body['errors']&.first&.dig('value') || error_body['type'] || 'unknown'
 
         case error_type
+        when 'message'
+          puts "Требуется сообщение, отправляем повторно с текстом..."
+          # Повторная отправка с сообщением
+          response = HTTParty.post("https://api.hh.ru/negotiations", {
+            headers: {
+              'Authorization' => "Bearer #{access_token}",
+              'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+            },
+            body: {
+              vacancy_id: vacancy_id,
+              resume_id: resume_id,
+              message: ResponseMessages.random
+            }
+          })
+
+          if response.success?
+            puts "Вакансия #{vacancy_id} успешно откликнута с сообщением"
+            VACANCY_TRACKER.mark_applied(vacancy_id)
+            return true
+          end
         when 'already_applied'
           puts "Уже был отклик на вакансию #{vacancy_id}"
           VACANCY_TRACKER.mark_applied(vacancy_id)
@@ -797,6 +832,193 @@ def get_token
   end
 end
 
+# Функция чтения и обработки откликов
+def read_and_process_negotiations(access_token)
+  puts "Проверка откликов на hh.ru..."
+
+  denied_count = 0
+  processed_count = 0
+  total_count = 0
+  important_count = 0
+  unknown_count = 0
+  per_page = 20
+
+  unread_ids = []
+
+  # Корректные заголовки для API
+  api_headers = {
+    'Authorization' => "Bearer #{access_token}",
+    'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36'
+  }
+
+  begin
+    loop do
+      # Выводим информацию о текущей странице
+      puts "Получение страницы откликов..."
+
+      response = HTTParty.get("https://api.hh.ru/negotiations", {
+        query: {
+          has_updates: true,
+          state: "discard",
+          per_page: per_page,
+          order_by: "updated_at", # Сортировка по дате обновления
+          order: "desc" # Сначала новые
+        },
+        headers: api_headers
+      })
+
+      if !response.success?
+        puts "Ошибка при получении откликов: #{response.code} - #{response.message}"
+        puts "Тело ответа: #{response.body}"
+        return false
+      end
+
+      body = JSON.parse(response.body)
+      items = body["items"] || []
+      pages_total = body["pages"] || 1
+      total_items = body["found"] || items.size
+
+      puts "Найдено #{total_items} откликов всего, страница"
+
+      total_count += items.size
+
+      items.each do |item|
+        negotiation_id = item["id"]
+        vacancy_name = item.dig("vacancy", "name") || "Неизвестная вакансия"
+        vacancy_id = item.dig("vacancy", "id")
+        company_name = item.dig("vacancy", "employer", "name") || "Неизвестная компания"
+        state = item["state"]["id"]
+        has_read = item["viewed_by_me"] || false
+
+        next if has_read
+
+        # Получаем сообщения для анализа причины отказа
+        messages = []
+        employer_messages = []
+
+        puts "\nПолучение сообщений для отклика #{negotiation_id}..."
+        messages_response = HTTParty.get("https://api.hh.ru/negotiations/#{negotiation_id}/messages", {
+          headers: api_headers
+        })
+
+        if messages_response.success?
+          messages_data = JSON.parse(messages_response.body)
+          messages = messages_data["items"] || []
+          puts "Получено #{messages.size} сообщений"
+
+          employer_messages = messages.select { |msg| msg["author"]["participant_type"] == "employer" }
+          puts "Из них от работодателя: #{employer_messages.size}"
+        else
+          puts "Ошибка при получении сообщений: #{messages_response.code}"
+          puts "Тело ответа: #{messages_response.body}"
+        end
+
+        unread_ids << negotiation_id
+        denied_count += 1
+      end
+
+
+      break if 1 >= (body["pages"] || 0) || items.empty?
+      sleep 3  # Пауза между запросами, чтобы не перегружать API
+    end
+
+    if unread_ids.any?
+      puts "\nОтмечаем #{unread_ids.size} отказов как прочитанные..."
+
+      success_count = 0
+      failure_count = 0
+
+      unread_ids.each do |id|
+        puts "Отмечаем отклик ID: #{id} как прочитанный..."
+
+        view_response = HTTParty.post("https://api.hh.ru/negotiations/#{id}/view", {
+          headers: api_headers
+        })
+
+        if view_response.success? || view_response.code == 204
+          success_count += 1
+          processed_count += 1
+          puts "  ✓ Отмечен отклик ID: #{id}"
+        else
+          failure_count += 1
+          puts "  ✕ Ошибка для ID #{id}: #{view_response.code}"
+          puts "  Тело ответа: #{view_response.body}"
+
+          # Записываем ошибки в лог
+          File.open('negotiations_errors.log', 'a') do |file|
+            file.puts "#{Time.now} - Ошибка при обработке отклика ID: #{id}"
+            file.puts "Код: #{view_response.code}"
+            file.puts "Ответ: #{view_response.body}"
+            file.puts "-" * 50
+          end
+        end
+
+        sleep 1 # Пауза между запросами чтобы не перегружать API
+      end
+
+      puts "Маркировка откликов завершена: успешно #{success_count} из #{unread_ids.size}, ошибок #{failure_count}"
+    end
+
+    puts "\nОбработка всех откликов завершена:"
+    puts "  Всего просмотрено откликов: #{total_count}"
+    puts "  Найдено непрочитанных отказов: #{denied_count}"
+    puts "  Успешно помечено прочитанными: #{processed_count}"
+    puts "  Важных откликов требующих внимания: #{important_count}"
+    puts "  Откликов с неизвестным статусом: #{unknown_count}"
+    return true
+
+  rescue => e
+    puts "Исключение при обработке откликов: #{e.message}"
+    puts e.backtrace.join("\n")
+
+    return false
+  end
+end
+
+# Функция обновления резюме при необходимости
+def update_resumes_if_needed(token)
+  resumes = get_my_resumes(token)
+  hours_limit = 3600 * 5  # 5 часов
+  current_time = Time.now.utc
+
+  puts "Проверка необходимости обновления резюме..."
+
+  resumes.each do |resume|
+    if resume[:updated_at] + hours_limit < current_time
+      puts "Поднимаю резюме #{resume[:name]} (#{resume[:id]})"
+      refresh_resume(token, resume[:id])
+      puts "Резюме #{resume[:id]} успешно поднято!"
+      sleep 10
+    else
+      time_left = (resume[:updated_at] + hours_limit - current_time) / 3600.0
+      puts "Резюме #{resume[:name]} (#{resume[:id]}) не нуждается в обновлении (осталось #{time_left.round(1)} ч.)"
+    end
+  end
+end
+
+def process_all(token)
+  # update_resumes_if_needed(token); sleep 10
+
+  # # Затем проверяем и обрабатываем отклики
+  # read_and_process_negotiations(token); sleep 10
+
+  # Затем ищем и откликаемся на вакансии
+  research_vacancies(token,
+    ["CTO", "Ruby", "Elixir", "Product Owner"],
+    "41a77e40ff0b8137ed0039ed1f705156365076",
+    3); sleep 30
+
+  research_vacancies(token,
+    ["CEO", "COO"],
+    "37b000adff0e71455b0039ed1f554b7a353539",
+    3); sleep 30
+
+  research_vacancies(token,
+    ["Engineer Manager", "IT Manager", "NodeJS", "Rust"],
+    "41a77e40ff0b8137ed0039ed1f705156365076",
+    3); sleep 30
+end
+
 # Заменить вызов get_access_token на get_token
 token = get_token
 
@@ -807,32 +1029,6 @@ unless token
 end
 
 puts "Токен получен: #{token[0..10]}..."
-# resumes = get_my_resumes(token)
 
-# resumes.each do |resume|
-#   hours_limit = 3600 * 5
-#   current_time = Time.now.utc
-
-#   if resume[:updated_at] + hours_limit < current_time
-#     refresh_resume(token, resume[:id])
-
-#     puts "Резюме #{resume[:id]} успешно поднято!"
-#   else
-#     puts "Резюме #{resume[:id]} не нуждается в обновлении"
-#   end
-# end
-
-research_vacancies(token,
-  ["CTO", "Ruby", "Elixir", "Product Owner"], \
-  "41a77e40ff0b8137ed0039ed1f705156365076",
-  3)
-
-research_vacancies(token,
-  ["CEO", "COO"],
-  "37b000adff0e71455b0039ed1f554b7a353539",
-  3)
-
-research_vacancies(token,
-  ["Engineer Manager", "IT Manager", "NodeJS", "Rust"], \
-  "41a77e40ff0b8137ed0039ed1f705156365076",
-  3)
+# Запускаем полный процесс обработки
+process_all(token)
