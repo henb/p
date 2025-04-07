@@ -1,16 +1,21 @@
-FROM ruby:3.2-alpine
+FROM --platform=linux/amd64 ruby:3.2-alpine as builder
 
 WORKDIR /app
 
-# Install dependencies
 RUN apk add --no-cache build-base
 
-# Copy Gemfile and install gems
 COPY Gemfile* ./
-RUN bundle install
+RUN bundle install --without development test
 
-# Copy application code
+FROM --platform=linux/amd64 ruby:3.2-alpine
+
+WORKDIR /app
+
+COPY --from=builder /usr/local/bundle /usr/local/bundle
+
+RUN apk add --no-cache tzdata && \
+    rm -rf /var/cache/apk/*
+
 COPY . .
 
-# Run the script
 CMD ["ruby", "main.rb"]

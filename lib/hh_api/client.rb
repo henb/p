@@ -168,6 +168,7 @@ module HHAPI
       important_count = 0
       unknown_count = 0
       per_page = 20
+      page = 1
 
       unread_ids = []
 
@@ -184,6 +185,7 @@ module HHAPI
             query: {
               has_updates: true,
               state: "discard",
+              page: page,
               per_page: per_page,
               order_by: "updated_at",
               order: "desc"
@@ -215,7 +217,9 @@ module HHAPI
             denied_count += 1
           end
 
-          break if 1 >= (body["pages"] || 0) || items.empty?
+          break if page >= (body["pages"] || 0) || items.empty?
+          page += 1
+
           sleep 3
         end
 
