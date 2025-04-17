@@ -36,5 +36,5 @@ loop do
   end
 
   puts "Sleeping for 1 hour..."
-  sleep 3600
+  sleep 1800
 end
