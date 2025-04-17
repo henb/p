@@ -168,7 +168,7 @@ module HHAPI
       important_count = 0
       unknown_count = 0
       per_page = 20
-      page = 1
+      page = 0
 
       unread_ids = []
 
@@ -211,7 +211,7 @@ module HHAPI
             negotiation_id = item["id"]
             has_read = item["viewed_by_me"] || false
 
-            next if has_read
+            next if has_read || item&.dig("state", "name") != "Отказ"
 
             unread_ids << negotiation_id
             denied_count += 1
