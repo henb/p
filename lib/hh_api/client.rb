@@ -539,8 +539,7 @@ module HHAPI
           end
         end
 
-        norm_name = !HHConfig::BAD_TITLES.any? { |title| vacancy[:name].downcase.include?(title) }
-
+        norm_name = !HHConfig::BAD_TITLES.any? { |title| vacancy[:name].downcase.gsub(HHConfig::BAD_TITLES_FORMATTER, "").include?(title) }
         norm_salary && norm_name
       end
     end

@@ -17,6 +17,8 @@ module HHConfig
     "KGS" => 0.011
   }
 
+  BAD_TITLES_FORMATTER = /[^а-яА-Яa-zA-Z]/
+
   BAD_TITLES = [
     "designer",
     "горной",
@@ -243,6 +245,6 @@ module HHConfig
     "грузоподъемному",
     "биофармацевт",
     "на производство",
-    "Супервайзер"
-  ].map(&:downcase).sort
+    "cупервайзер"
+  ].map{|words| words.downcase.gsub(BAD_TITLES_FORMATTER, "") }.sort
 end

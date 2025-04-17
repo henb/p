@@ -9,7 +9,6 @@ loop do
 
     if token
       client.read_and_process_negotiations(token)
-
       client.update_resumes_if_needed(token)
 
       client.research_vacancies(token,
