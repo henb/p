@@ -4,7 +4,6 @@ module HHConfig
   CODE = 'Q0NVIID1TIE2U7KFGVMSIQAA3KPI6MJ922VA0OBAFHP71J6MQPCT7U0C2KIP7GLL'
   REDIRECT_URI = 'https://example.com/page'
   BASE_URL = 'https://api.hh.ru/token'
-
   EXCHANGE_RATES = {
     "RUB" => 0.011,
     "RUR" => 0.011,
@@ -16,10 +15,10 @@ module HHConfig
     "UZS" => 0.000083,
     "KGS" => 0.011
   }
-
   BAD_TITLES_FORMATTER = /[^а-яА-Яa-zA-Z]/
-
   BAD_TITLES = [
+    "риелтор",
+    "брокер",
     "designer",
     "горной",
     "лифтер",
@@ -376,5 +375,5 @@ module HHConfig
     "it-рекрутер",
     "it recruiter",
     "аудитор"
-  ].map{|words| words.downcase.gsub(BAD_TITLES_FORMATTER, "") }.sort
+  ].map{|words| words.downcase.gsub(BAD_TITLES_FORMATTER, "") }.sort.freeze
 end
